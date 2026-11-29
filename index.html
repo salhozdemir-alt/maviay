@@ -5453,7 +5453,9 @@ function crmCustomerPanel(c){
 function crmPortalURL(token){
   try{
     if(!sync.conf?.config)return '';
-    const site=db.crm.portalBase.trim()||location.href;
+    /* Müşteri linkleri sahibin adını içermeyen adresten gider */
+    let site=String(db.crm.portalBase||'').trim();
+    if(!site||/github\.io/i.test(site))site='https://maviay-kuafor.web.app/';
     const u=new URL(site);
     if(!['https:','http:'].includes(u.protocol) || (u.protocol==='http:' && !['localhost','127.0.0.1'].includes(u.hostname)))return '';
     if(u.pathname.endsWith('/musteri.html'))u.pathname=u.pathname.replace(/musteri\.html$/,'index.html');
