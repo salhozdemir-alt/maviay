@@ -3292,8 +3292,8 @@ function flush() {
   if (!ops.length) return;
   saveBase();
   for (let i = 0; i < ops.length; i += 400) {
-    const batch = FB.writeBatch(sync.fs);
-    ops.slice(i, i + 400).forEach(o => {
+    const batch = FB.writeBatch(sync.fs), part = ops.slice(i, i + 400);
+    part.forEach(o => {
       const ref = FB.doc(sync.fs, 'salons', sync.uid, o[1], o[2]);
       if (o[0] === 'set') {
         const data = JSON.parse(o[3]);
@@ -3301,10 +3301,88 @@ function flush() {
         batch.set(ref, data);
       } else batch.delete(ref);
     });
-    batch.commit().catch(e => setStatus('error', errMsg(e)));
+    batch.commit().catch(e => {
+      /* gönderilemeyenleri "gönderildi" saymayalım: bir sonraki kayıtta yeniden denensin */
+      part.forEach(o => {
+        if (o[0] !== 'set') return;
+        const m = o[1] === 'customers' ? b.c : o[1] === 'templates' ? b.t : o[1] === 'entries' ? b.e : null;
+        if (m) delete m[o[2]]; else if (o[1] === 'meta') b.m = null;
+      });
+      saveBase();
+      setStatus('error', errMsg(e) + ' Kayıtlar cihazda duruyor; Eşitleme ekranından "tüm kayıtları buluta gönder" ile tekrar deneyin.');
+    });
   }
   sync.pend.local = true; recomputeStatus(); sync.pend.local = false;
   setTimeout(recomputeStatus, 1500);
+}
+
+/* Bu cihazdaki her şeyi buluta yeniden gönder. Hiçbir şey silmez; paket işaretlerini birleştirir. */
+let resendBusy = false;
+async function syncResendAll() {
+  if (!sync.ready || !sync.fs || !sync.uid) return toast('Önce eşitlemenin açık olması gerekiyor.');
+  if (resendBusy) return;
+  resendBusy = true;
+  const btn = $('#s-resend'); if (btn) { btn.disabled = true; btn.textContent = 'Gönderiliyor…'; }
+  const fails = [];
+  let sent = 0;
+  try {
+    const [cs, es] = await Promise.all([FB.getDocsFromServer(col('customers')), FB.getDocsFromServer(col('entries'))]);
+    const cloudC = {}; cs.docs.forEach(d => { cloudC[d.id] = fixCust(d.data(), d.id); });
+    const cloudDel = new Set(), cloudE = new Set();
+    es.docs.forEach(d => { cloudE.add(d.id); if (d.data().deleted) cloudDel.add(d.id); });
+    /* buluttaki işaretleri bu cihazdakilerle birleştir */
+    db.customers.forEach(c => {
+      const cc = cloudC[c.id]; if (!cc) return;
+      cc.packages.forEach(cp => {
+        const lp = c.packages.find(p => p.id === cp.id);
+        if (!lp) { c.packages.push(cp); return; }
+        cp.items.forEach(ci => {
+          const li = lp.items.find(i => i.id === ci.id);
+          if (!li) { lp.items.push(ci); return; }
+          ci.uses.forEach(u => { if (!li.uses.some(x => x.id === u.id)) li.uses.push(u); });
+        });
+      });
+    });
+    saveLocal();
+    const ops = [];
+    db.customers.forEach(c => ops.push(['customers', c.id, c, c.name]));
+    db.templates.forEach(t => ops.push(['templates', t.id, t, t.name]));
+    db.entries.forEach(e => { if (!cloudDel.has(e.id)) ops.push(['entries', e.id, e, (e.cname || 'Kasa kaydı') + ' ' + e.date]); });
+    const write = async list => {
+      const batch = FB.writeBatch(sync.fs);
+      list.forEach(([name, id, obj]) => {
+        const data = JSON.parse(stable(obj));
+        if (name === 'entries') data.su = FB.serverTimestamp();
+        batch.set(FB.doc(sync.fs, 'salons', sync.uid, name, id), data);
+      });
+      await batch.commit();
+    };
+    const mark = ([name, id, obj]) => { const m = name === 'customers' ? sync.base.c : name === 'templates' ? sync.base.t : sync.base.e; m[id] = stable(obj); sent++; };
+    for (let i = 0; i < ops.length; i += 25) {
+      const part = ops.slice(i, i + 25);
+      if (btn) btn.textContent = `Gönderiliyor… ${Math.min(i + 25, ops.length)} / ${ops.length}`;
+      try { await write(part); part.forEach(mark); }
+      catch (e) {
+        for (const o of part) {
+          try { await write([o]); mark(o); } catch (e2) { fails.push({ what: o[3], why: errMsg(e2) }); }
+        }
+      }
+    }
+    saveBase();
+    sync.base.m = null; flush();
+  } catch (e) {
+    fails.push({ what: 'Bağlantı', why: errMsg(e) });
+  }
+  resendBusy = false;
+  render();
+  dialog({
+    title: fails.length ? 'Bazı kayıtlar gönderilemedi' : 'Tüm kayıtlar buluta gönderildi',
+    html: (fails.length
+      ? `${sent} kayıt gönderildi, <b>${fails.length}</b> kayıt gönderilemedi. Bu kayıtlar cihazda duruyor, silinmedi.<br><br>` +
+        fails.slice(0, 8).map(f => `• <b>${esc(f.what)}</b>: ${esc(f.why)}`).join('<br>') + (fails.length > 8 ? '<br>…' : '')
+      : `${db.customers.length} müşteri ve kasa kayıtları buluta gönderildi. Diğer cihazda uygulamayı kapatıp açınca hepsi görünür.`),
+    yes: 'Tamam', no: 'Kapat'
+  });
 }
 
 function listen(name) {
@@ -4115,6 +4193,9 @@ function syncView() {
       `<pre class="codebox wrap">${esc(shareCode(c.config))}</pre>` +
       `<div class="btn-row" style="margin-bottom:14px"><button class="btn sm" data-act="copy" data-copy="code">Bağlantı kodunu kopyala</button></div></div>` +
       `<p class="muted small" style="max-width:62ch">Aynı müşteri aynı anda iki cihazda değiştirilirse son kaydedilen geçerli olur.</p>` +
+      `<div class="sync-form"><h2>Diğer cihazda eksik kayıt mı var?</h2>` +
+      `<p style="margin:0 0 6px">Bu cihazda <b>${db.customers.length}</b> müşteri ve <b>${db.entries.length}</b> kasa kaydı var. Diğer cihazda eksik görünüyorsa aşağıdaki düğme bu cihazdaki her şeyi buluta yeniden gönderir. Hiçbir kayıt silinmez; buluttaki ve bu cihazdaki paket işaretleri birleştirilir.</p>` +
+      `<div class="btn-row" style="margin-bottom:14px"><button class="btn primary" data-act="sync-resend" id="s-resend">Bu cihazdaki tüm kayıtları buluta gönder</button></div></div>` +
       `<button class="btn danger" data-act="sync-off" style="margin-top:8px">Bu cihazda eşitlemeyi kapat</button>`;
     return h;
   }
@@ -4872,6 +4953,7 @@ document.addEventListener('click', e => {
     case 'copy': copyText(b.dataset.copy === 'rules' ? RULES : shareCode(sync.conf.config)); break;
     case 'sync-connect': connect(false); break;
     case 'sync-relogin': connect(true); break;
+    case 'sync-resend': syncResendAll(); break;
     case 'sync-off': confirmBox('Eşitleme kapatılsın mı?', 'Bu cihaz buluttan ayrılır. Kayıtlar bu cihazda kalır ama diğer cihazla artık eşleşmez.', 'Eşitlemeyi kapat', () => disconnect(false), true); break;
 
     case 'open': nav('cust', b.dataset.id); break;
