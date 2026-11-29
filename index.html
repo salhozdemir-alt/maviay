@@ -3866,8 +3866,10 @@ function posCustHTML() {
 }
 function svcTile(name) {
   const key = 's:' + norm(name), cur = ui.pos.items.find(i => i.key === key), on = !!cur, q = cur ? (cur.qty || 1) : 0, pr = prOf(name), pt = spOf(name);
-  return `<button class="svc${on ? ' on' : ''}" data-act="pos-svc" data-k="${esc(name)}" aria-pressed="${on}"><span class="s-name">${esc(name)}</span>` +
-    `<span class="s-meta"><b class="num">${pr ? fmtTL(pr) : 'Fiyat yok'}</b>${pt ? `<em class="num">+${pt}</em>` : ''}</span>${q > 1 ? `<span class="s-qty num">×${q}</span>` : ''}${on ? `<span class="s-check">${icon('check')}</span>` : ''}</button>`;
+  const btn = `<button class="svc${on ? ' on' : ''}" data-act="pos-svc" data-k="${esc(name)}" aria-pressed="${on}" aria-label="${esc(name)}${on ? ', ' + q + ' adet. Bir tane daha eklemek için dokunun' : ''}"><span class="s-name">${esc(name)}</span>` +
+    `<span class="s-meta"><b class="num">${pr ? fmtTL(pr * (q || 1)) : 'Fiyat yok'}</b>${pt ? `<em class="num">+${pt * (q || 1)}</em>` : ''}</span>${on ? `<span class="s-qty num">${q}</span>` : ''}</button>`;
+  if (!on) return btn;
+  return `<div class="svc-wrap">${btn}<div class="svc-step"><button type="button" data-act="pos-qdec" data-k="${esc(key)}" aria-label="${esc(name)} azalt">−</button><span class="num">${q} adet</span><button type="button" data-act="pos-qinc" data-k="${esc(key)}" aria-label="${esc(name)} artır">+</button></div></div>`;
 }
 function posTilesHTML() {
   const c = posCust(), pk = c && active(c);
@@ -3886,6 +3888,18 @@ function posTilesHTML() {
     `<button class="svc other" data-act="pos-other">${icon('plus')}<span class="s-name">Diğer işlem</span></button></div>`;
   return h;
 }
+/* Ücretli seçilen işlem müşterinin paketinde varsa uyar: "Paketten düş" */
+function posPkgMatch(it, c) {
+  if (!it || it.pkg || it.custom || !c) return null;
+  const pk = active(c); if (!pk || daysLeft(pk.end) < 0) return null;
+  const pi = pk.items.find(x => norm(x.name) === norm(it.name) && x.qty - x.uses.length > 0);
+  if (!pi || ui.pos.items.some(x => x.key === 'pk:' + pi.id)) return null;
+  return { pk, pi };
+}
+function posPkgHint(it, c) {
+  const m = posPkgMatch(it, c); if (!m) return '';
+  return `<button type="button" class="ti-hint" data-act="pos-topkg" data-k="${esc(it.key)}">${icon('box')}<span>Paketinde <b>${m.pi.qty - m.pi.uses.length}</b> ${esc(m.pi.name)} hakkı var: <u>paketten düş</u></span></button>`;
+}
 function posTicketHTML() {
   const p = ui.pos, t = posTotals(), amt = posAmount(), pts = posPoints(), c = posCust();
   const d = new Date();
@@ -3893,7 +3907,7 @@ function posTicketHTML() {
     ? p.items.map(it => `<div class="ti"><span class="ti-n">${esc(it.name)}${it.pkg ? '<span class="pkb">Paketten</span>' : ''}</span>` +
       `<span class="num ti-p">${it.pkg ? '0 ₺' : it.price ? fmtTL(it.price * (it.qty || 1)) : '<span class="muted">fiyat yok</span>'}</span>` +
       (it.pkg ? '' : `<div class="stepper ti-q"><button type="button" class="step" data-act="pos-qdec" data-k="${esc(it.key)}" aria-label="Azalt">−</button><span class="num">${it.qty || 1}</span><button type="button" class="step" data-act="pos-qinc" data-k="${esc(it.key)}" aria-label="Artır">+</button></div>`) +
-      `<button class="icon-btn sm" data-act="pos-rm" data-k="${esc(it.key)}" aria-label="${esc(it.name)} çıkar">×</button></div>`).join('')
+      `<button class="icon-btn sm" data-act="pos-rm" data-k="${esc(it.key)}" aria-label="${esc(it.name)} çıkar">×</button>` + posPkgHint(it, c) + `</div>`).join('')
     : `<p class="muted t-empty">İşlem düğmelerine dokunun.</p>`;
   const warn = t.missing.length && !p.amountTouched ? `<p class="t-warn">${t.missing.map(esc).join(', ')} için fiyat yok, tutarı elle yazın.</p>` : '';
   const amtVal = p.amountTouched ? p.amount : (amt ? String(amt).replace('.', ',') : '');
@@ -4078,7 +4092,7 @@ function custRows(){
   if(!arr.length)return `<div class="m3-customer-empty"><span>${icon('users')}</span><b>${db.customers.length?'Eşleşen müşteri bulunamadı':'Henüz müşteri eklenmedi'}</b><small>${db.customers.length?'Başka bir isim veya filtre deneyin.':'Yeni müşteri ekleyerek başlayabilirsin.'}</small></div>`;
   return arr.map((c,i)=>{
     const p=active(c),s=stats(p),st=status(p),pt=bal[c.id]||0,cele=cel[c.id];
-    const left=p?Math.max(0,s.t-s.u):0,pr=p?.title||'Yıllık Paket';
+    const left=p?Math.max(0,s.t-s.u):0,pr=p?(p.title||'Yıllık paket'):'Paketsiz';
     const chip=st==='soon'?'Süresi yaklaşıyor':st==='exp'?'Süresi doldu':st==='done'?'Hakları bitti':p?'Aktif Paket':'Paketsiz';
     const wa=c.phone?crmWA(c.phone,'Merhaba '+crmFirst(c.name)+', Maviay Kuaför’den sevgiler. ✨'):'';
     return `<div class="m3-customer-row"><button class="m3-customer-info" data-act="open" data-id="${esc(c.id)}"><span class="m3-avatar x${i%6}">${esc(initials(c.name))}</span><span class="m3-customer-primary"><b>${esc(c.name)}</b><small>${esc(c.phone||'Telefon eklenmemiş')}</small><span class="m3-customer-badge ${st||''}">${esc(pr)}${p?` · ${esc(chip)}`:''}</span></span><span class="m3-customer-trailing"><strong>${p?left+' hak kaldı':pt?pt+' puan':'›'}</strong><small>${p?`${s.u} / ${s.t} kullanıldı`:chip}</small>${cele?`<em>✦ ${cele.kind==='birth'?'Doğum günü':'Yıl dönümü'}</em>`:''}</span></button>${wa?`<button class="m3-wa" data-act="mv-wa" data-id="${esc(c.id)}" title="Hazır mesaj gönder" aria-label="${esc(c.name)} için WhatsApp mesajı">${icon('wa')}</button>`:''}</div>`;
@@ -4325,6 +4339,20 @@ function dialog(o) {
   d.hidden = false;
 }
 const confirmBox = (title, html, yes, fn, danger) => dialog({ title, html, yes, onYes: fn, danger });
+/* Tarayıcının çirkin prompt() kutusu yerine uygulama içi sayı kutusu */
+function askBox(title, label, def, yes, fn) {
+  let val = String(def == null ? '' : def);
+  dialog({ title, yes, onYes: () => fn(val),
+    html: `<label class="ask-l">${esc(label)}<span class="ask-row"><button type="button" class="step" data-ask="-1" aria-label="Azalt">−</button><input id="askIn" class="in num" inputmode="decimal" value="${esc(val)}"><button type="button" class="step" data-ask="1" aria-label="Artır">+</button></span></label>` });
+  const inp = $('#askIn'); if (!inp) return;
+  inp.addEventListener('input', () => { val = inp.value; });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); closeDlg('yes'); } });
+  $('#dlg').querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation(); const n = parseFloat(String(inp.value).replace(',', '.')) || 0;
+    inp.value = val = String(Math.max(0, Math.round((n + +b.dataset.ask) * 100) / 100));
+  }));
+  setTimeout(() => { inp.focus(); inp.select(); }, 40);
+}
 function closeDlg(how) {
   const o = dlgO; dlgO = null;
   $('#dlg').hidden = true; $('#dlg').innerHTML = '';
@@ -4796,6 +4824,12 @@ document.addEventListener('click', e => {
       posRefresh(['tiles', 'ticket']); break;
     }
     case 'pos-rm': { ui.pos.items = ui.pos.items.filter(x => x.key !== b.dataset.k); posRefresh(['tiles', 'ticket']); break; }
+    case 'pos-topkg': {
+      const it = ui.pos.items.find(x => x.key === b.dataset.k), m = posPkgMatch(it, posCust()); if (!m) break;
+      if ((it.qty || 1) > 1) it.qty -= 1; else ui.pos.items = ui.pos.items.filter(x => x !== it);
+      ui.pos.items.push({ key: 'pk:' + m.pi.id, name: m.pi.name, price: 0, pts: spOf(m.pi.name), pkg: true, pkgItem: m.pi.id, pid: m.pk.id });
+      posRefresh(['tiles', 'ticket']); toast(`${m.pi.name} paketten düşülecek, ücret alınmayacak.`); break;
+    }
     case 'pos-qinc': case 'pos-qdec': {
       const it = ui.pos.items.find(x => x.key === b.dataset.k); if (!it || it.pkg) break;
       const q = (it.qty || 1) + (act === 'pos-qinc' ? 1 : -1);
@@ -5611,10 +5645,12 @@ async function crmAction(b,act){
   if(['crm-stock-plus','crm-stock-minus','crm-stock-del'].includes(act)){
     const s=db.crm.inventory.find(x=>x.id===b.dataset.id);if(!s)return;
     if(act==='crm-stock-del'){crmConfirmDelete('Ürün kaldırılsın mı?',`${esc(s.name)} stok listesinden silinir.`,()=>{db.crm.inventory=db.crm.inventory.filter(x=>x.id!==s.id);crmTouch();renderMain();});return;}
-    const val=prompt(`${s.name}: ${act==='crm-stock-plus'?'Stoğa kaç':'Stoktan kaç'} ${s.unit} ${act==='crm-stock-plus'?'eklensin?':'düşülsün?'}`,'1');
-    if(val===null)return;const n=Number(val.replace(',','.'));if(!Number.isFinite(n)||n<=0)return toast('Geçerli bir miktar yazın.');
-    if(act==='crm-stock-minus'&&n>s.qty)return toast('Mevcut stoktan fazla kullanım yapılamaz.');
-    s.qty=Math.round((Number(s.qty)+(act==='crm-stock-plus'?n:-n))*1000)/1000;crmTouch();renderMain();return;
+    const plus=act==='crm-stock-plus';
+    askBox(plus?'Stoğa ekle':'Stoktan düş',`${s.name}: ${plus?'kaç':'kaç'} ${s.unit} ${plus?'eklensin?':'düşülsün?'} (şu an ${s.qty} ${s.unit})`,'1',plus?'Ekle':'Düş',val=>{
+      const n=Number(String(val).replace(',','.'));if(!Number.isFinite(n)||n<=0)return toast('Geçerli bir miktar yazın.');
+      if(!plus&&n>s.qty)return toast('Mevcut stoktan fazla kullanım yapılamaz.');
+      s.qty=Math.round((Number(s.qty)+(plus?n:-n))*1000)/1000;crmTouch();renderMain();toast(`${s.name}: stok ${s.qty} ${s.unit}.`);
+    });return;
   }
   if(act==='crm-portal-setting'){
     const val=$('#crmPortalBase').value.trim();if(val&&!/^https:\/\/[^\s]+$/i.test(val))return toast('HTTPS ile başlayan geçerli sayfa adresi yazın.');
@@ -5666,9 +5702,10 @@ async function crmAction(b,act){
   if(act==='crm-debt-pay'){
     const x=(c.receivables||[]).find(x=>x.id===rid);if(!x)return;
     const remain=Math.max(0,x.amount-x.paid);if(remain<=0)return toast('Bu alacak kapatılmış.');
-    const val=prompt(`Kalan ${crmMoney(remain)}. Ne kadar ödendi?`,String(remain));if(val===null)return;
-    const p=parseTL(val);if(!p||p>remain)return toast('Kalan tutarı aşmayan pozitif bir ödeme girin.');
-    x.paid=Math.min(x.amount,(x.paid||0)+p);save();render();toast('Alacak takibine işlendi; kasaya ayrıca yazılmadı.');return;
+    askBox('Ödeme al',`Kalan ${crmMoney(remain)}. Ne kadar ödendi?`,String(remain),'Kaydet',val=>{
+      const p=parseTL(val);if(!p||p>remain)return toast('Kalan tutarı aşmayan pozitif bir ödeme girin.');
+      x.paid=Math.min(x.amount,(x.paid||0)+p);save();render();toast('Alacak takibine işlendi; kasaya ayrıca yazılmadı.');
+    });return;
   }
   if(act==='crm-debt-del'){
     const x=(c.receivables||[]).find(x=>x.id===rid);if(!x)return;
@@ -5792,6 +5829,8 @@ function mvTemplates(c) {
         `Merhaba ${ad}, Maviay Kuaför paketinizin süresi ${d === 0 ? 'bugün' : d + ' gün sonra (' + fmtD(p.end) + ')'} doluyor. Paketinizde hâlâ ${mvJoin(list)} olmak üzere ${rem} hakkınız var. Haklarınız yanmadan kullanabilmeniz için uygun bir gün ayarlayalım mı?${MV_SIG}`);
       add('rights', 'box', `Kalan paket hakları (${rem})`,
         `Merhaba ${ad} 🌸 Maviay Kuaför paketinizde ${mvJoin(list)} olmak üzere toplam ${rem} kullanım hakkınız bulunuyor. Paketiniz ${fmtD(p.end)} tarihine kadar geçerli. Randevu için bize yazabilirsiniz.${MV_SIG}`);
+      if (rem <= 2 && d > 30) add('last', 'box', rem === 1 ? 'Paketinde son 1 hak kaldı' : `Paketinde son ${rem} hak kaldı`,
+        `Merhaba ${ad} 🌸 Maviay Kuaför paketinizde son ${rem === 1 ? 'hakkınız' : rem + ' hakkınız'} kaldı (${mvJoin(list)}). Haklarınız bittiğinde yeni dönem paketinizi avantajlı fiyatla yenileyebiliriz; bilgi almak isterseniz bize yazmanız yeterli.${MV_SIG}`);
     } else {
       add('renew', 'box', d < 0 ? 'Paket süresi doldu' : 'Paket hakları bitti',
         `Merhaba ${ad}, Maviay Kuaför paketiniz${d < 0 ? 'in süresi doldu' : 'deki tüm hakları kullandınız'}. Bizi tercih ettiğiniz için teşekkür ederiz 🌷 Yeni dönem paket seçeneklerimizi öğrenmek isterseniz bize yazmanız yeterli.${MV_SIG}`, true);
@@ -6150,14 +6189,13 @@ function mvMessagesView2() {
   if (tab === 'bulk') return tabs + (kasaOpen() ? crmMsgView() : lockView());
   const groups = [['cel', 'Doğum günü ve yıl dönümü', '🎂'], ['appt', 'Yaklaşan randevular', '📅'], ['pkg', 'Paketi bitmek üzere ya da biten', '🎀'],
     ['gift', 'Hediye hakkı kazananlar', '🎁'], ['thanks', 'Bugün gelenlere teşekkür', '💐'], ['miss', 'Uzun süredir gelmeyenler', '☕']];
-  const pick = { cel: ['birth', 'wed'], appt: ['appt'], pkg: ['expiring', 'renew'], gift: ['gift'], thanks: ['thanks'], miss: ['miss'] };
+  const pick = { cel: ['birth', 'wed'], appt: ['appt'], pkg: ['expiring', 'last', 'renew'], gift: ['gift'], thanks: ['thanks'], miss: ['miss'] };
   const rows = {};
-  db.customers.filter(c => crmPhone(c.phone)).forEach(c => {
-    mvTemplates(c).forEach(t => {
-      const g = Object.keys(pick).find(k => pick[k].includes(t.key));
-      if (!g) return;
-      (rows[g] = rows[g] || []).push({ c, t });
-    });
+  /* tek kaynak: ana sayfadaki sayı ile bu liste hep aynı */
+  mvDueToday().forEach(x => {
+    const c = cust(x.cid), k = x.key.split(':')[1]; if (!c) return;
+    const g = Object.keys(pick).find(p => pick[p].includes(k)); if (!g) return;
+    (rows[g] = rows[g] || []).push({ c, t: { key: k, title: x.why, text: x.text } });
   });
   const near = mvHolidays().find(h => h.days != null && h.days <= 10);
   let h = tabs;
@@ -6180,13 +6218,28 @@ function mvMessagesView2() {
 }
 
 /* same "due today" list for the home screen and the kasa shortcut */
+/* Aynı mesaj, gönderildikten sonra bu kadar gün tekrar önerilmez */
+const MV_COOLDOWN = { expiring: 7, renew: 21, miss: 30, gift: 14, last: 14, birth: 0, wed: 0, appt: 0, thanks: 0 };
+function mvSentWithin(cid, key, days) {
+  if (!days) return false;
+  const log = db.crm.messageLog || {}, pre = cid + ':' + key + ':', t = today();
+  return Object.keys(log).some(k => k.startsWith(pre) && /^\d{4}-\d{2}-\d{2}$/.test(k.slice(pre.length)) && dayDiff(t, k.slice(pre.length)) > 0 && dayDiff(t, k.slice(pre.length)) < days);
+}
 function mvDueToday() {
-  const keys = ['birth', 'wed', 'appt', 'expiring', 'renew', 'gift', 'thanks', 'miss'], out = [];
-  db.customers.filter(c => crmPhone(c.phone)).forEach(c => mvTemplates(c).forEach(t => {
-    if (!keys.includes(t.key)) return;
-    out.push({ cid: c.id, name: c.name, phone: c.phone, text: t.text, key: mvSentKey(c.id, t.key), why: t.title, done: mvWasSent(c.id, t.key) });
+  const keys = ['birth', 'wed', 'appt', 'expiring', 'last', 'renew', 'gift', 'thanks', 'miss'], out = [], t = today(), tmr = addDays(t, 1);
+  db.customers.filter(c => crmPhone(c.phone)).forEach(c => mvTemplates(c).forEach(tp => {
+    if (!keys.includes(tp.key)) return;
+    if ((tp.key === 'birth' || tp.key === 'wed') && tp.promo) return; /* yalnızca günü gelince */
+    if (tp.key === 'appt') {
+      const ap = (db.crm.appointments || []).some(a => a.cid === c.id && a.status === 'planned' && [t, tmr].includes(ymd(new Date(a.when))) && new Date(a.when) >= new Date());
+      if (!ap) return;
+    }
+    const done = mvWasSent(c.id, tp.key);
+    if (!done && mvSentWithin(c.id, tp.key, MV_COOLDOWN[tp.key])) return;
+    out.push({ cid: c.id, name: c.name, phone: c.phone, text: tp.text, key: mvSentKey(c.id, tp.key), why: tp.title, done });
   }));
-  return out;
+  const order = ['appt', 'birth', 'wed', 'thanks', 'expiring', 'last', 'gift', 'renew', 'miss'];
+  return out.sort((a, b) => Number(a.done) - Number(b.done) || order.indexOf(a.key.split(':')[1]) - order.indexOf(b.key.split(':')[1]));
 }
 
 /* ================= start ================= */
@@ -6218,6 +6271,51 @@ setInterval(() => {
 })();
 
 }</script>
+<style id="m5-ux">
+/* ===== m5: kullanım iyileştirmeleri ===== */
+/* Fiş satırı: 1. satır ad + tutar, 2. satır miktar + çıkar */
+html body .a-ticket .ti{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n p" "q x";row-gap:6px;column-gap:10px;padding:10px 0;border-bottom:1px dashed rgba(107,74,45,.18)}
+html body .a-ticket .ti:last-child{border-bottom:0}
+html body .a-ticket .ti .ti-n{grid-area:n;min-width:0;font-weight:700;overflow-wrap:anywhere}
+html body .a-ticket .ti .ti-p{grid-area:p;text-align:right;font-weight:700;white-space:nowrap}
+html body .a-ticket .ti .ti-q{grid-area:q;justify-self:start;margin:0;display:inline-flex;align-items:center;gap:2px;background:rgba(107,74,45,.07);border-radius:999px;padding:3px}
+html body .a-ticket .ti .ti-q .step{width:34px;height:34px;min-width:34px;border-radius:50%;border:0;background:#fff;box-shadow:0 1px 3px rgba(60,40,20,.15);font-size:20px;font-weight:700;line-height:1;color:var(--brown,#6B4A2D);cursor:pointer;padding:0}
+html body .a-ticket .ti .ti-q .num{min-width:30px;text-align:center;font-weight:800;font-size:16px}
+html body .a-ticket .ti>.icon-btn{grid-area:x;justify-self:end;align-self:center}
+html body .a-ticket .ti .pkb{margin-left:6px}
+html body .a-ticket .ti .ti-hint{grid-column:1/-1;display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:1px solid #e9c48f;background:#fff6e6;color:#7a4b12;border-radius:12px;padding:8px 10px;font-size:13.5px;line-height:1.3;cursor:pointer}
+html body .a-ticket .ti .ti-hint .ic{width:18px;height:18px;flex:0 0 18px}
+html body .a-ticket .ti .ti-hint u{font-weight:800;text-underline-offset:2px}
+/* İşlem kutusu: miktar rozeti + altta −/+ */
+html body .svc-wrap{position:relative;display:flex;flex-direction:column;min-width:0}
+html body .svc-wrap>.svc{flex:1 1 auto;width:100%;border-bottom-left-radius:0;border-bottom-right-radius:0}
+html body .svc-grid .svc .s-qty{position:absolute;top:8px;right:8px;min-width:28px;height:28px;padding:0 8px;border-radius:999px;display:grid;place-items:center;background:var(--brown,#6B4A2D);color:#fff;font-size:14px;font-weight:800;box-shadow:0 2px 6px rgba(60,40,20,.25)}
+html body .svc-grid .svc .s-check{display:none}
+html body .svc-step{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:4px;background:var(--brown,#6B4A2D);border-radius:0 0 14px 14px}
+html body .svc-step button{width:40px;height:34px;border:0;border-radius:10px;background:rgba(255,255,255,.16);color:#fff;font-size:22px;font-weight:700;line-height:1;cursor:pointer;padding:0}
+html body .svc-step button:active{background:rgba(255,255,255,.32)}
+html body .svc-step .num{color:#fff;font-weight:700;font-size:14px}
+/* Paket kutucukları: sade satırlar */
+html body .mv-rows .row{grid-template-columns:minmax(120px,170px) 1fr;column-gap:18px;padding:14px 0;border-top:1px solid rgba(107,74,45,.1);align-items:center}
+html body .mv-rows .row:first-child{border-top:0}
+html body .mv-rows .row-label{margin:0;padding:0;border:0;align-self:center}
+html body .mv-rows .row-label::after{display:none}
+html body .mv-rows .row-label .svc{font-size:22px!important;display:flex!important;flex-direction:column;align-items:flex-start!important;justify-content:center!important;gap:2px;background:none!important;box-shadow:none!important;border:0!important;padding:0!important;min-height:0!important;height:auto!important;width:auto!important}
+html body .mv-rows .row-label .svc .q{margin:0;font-size:14px;font-weight:600;color:var(--muted,#8a7a6a)}
+html body .mv-rows .row-label .svc .q::before{content:"Toplam "}
+html body .mv-rows .tiles-wrap{padding:0;gap:10px 16px}
+html body .mv-rows .rem{font-size:15px}
+html body .mv-rows .rem b{font-size:22px}
+@media (max-width:640px){
+  html body .mv-rows .row{grid-template-columns:1fr;row-gap:8px}
+  html body .mv-rows .row-label .svc{flex-direction:row;align-items:baseline;gap:10px}
+}
+/* Uygulama içi sayı kutusu */
+html body .ask-l{display:flex;flex-direction:column;gap:12px;font-size:15px}
+html body .ask-row{display:flex;align-items:center;gap:8px}
+html body .ask-row .in{flex:1;text-align:center;font-size:22px;font-weight:700;height:48px}
+html body .ask-row .step{width:48px;height:48px;border-radius:12px;font-size:24px}
+</style>
 <script>if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost")){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){});});}</script>
 </body>
 </html>
